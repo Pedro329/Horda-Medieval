@@ -326,7 +326,7 @@
     unlockedPets: { none:true },
     petLevels: {},
     account: { name:'' },
-    options: { music:true, sfx:true }
+    options: { music:true, sfx:true, autoFullscreen:true }
   });
   function loadSave(){
     try {
@@ -1295,6 +1295,12 @@
     $('toggleSfx').textContent = AudioSys.sfxOn ? 'ON':'OFF';
     $('toggleMusic').classList.toggle('on', AudioSys.musicOn);
     $('toggleMusic').textContent = AudioSys.musicOn ? 'ON':'OFF';
+    const afBtn = $('toggleAutoFullscreen');
+    if (afBtn){
+      const on = save.options.autoFullscreen !== false;
+      afBtn.classList.toggle('on', on);
+      afBtn.textContent = on ? 'ON':'OFF';
+    }
     const fsBtn = $('toggleFullscreen');
     const fsDesc = $('fullscreenDesc');
     if (fsBtn){
@@ -1439,14 +1445,14 @@
   let bgReady = false;
   const obstacles = []; // collision rects {x,y,w,h}
   function tryLoadBg(){
-    // Nova imagem enviada tem prioridade; fundo antigo fica só como fallback.
-    const candidates = ['assets/351565.png','assets/351565.jpg','assets/351565.jpeg','assets/fundo.jpg','assets/fundo.png','assets/fundo.jpeg'];
+    // Novo fundo enviado tem prioridade; desenho UMA vez, sem repetir e sem espelhar.
+    const candidates = ['assets/novo fundo.png','assets/fundo novo.png','assets/351565.png','assets/351565.jpg','assets/fundo.jpg','assets/fundo.png','assets/fundo.jpeg'];
     let i=0;
     const next = ()=>{
       if (i>=candidates.length){ bgReady=false; obstacles.length=0; return; }
       bgImage.onload = ()=>{ bgReady = true; buildObstaclesFromImage(bgImage); };
       bgImage.onerror = ()=>{ i++; next(); };
-      bgImage.src = candidates[i] + '?v=' + Date.now();
+      bgImage.src = encodeURI(candidates[i]) + '?v=' + Date.now();
     };
     next();
   }
@@ -2990,16 +2996,38 @@
     $('toggleSfx').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.setSfx(!AudioSys.sfxOn); renderOptions(); AudioSys.sfx('click'); });
     $('toggleMusic').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.setMusic(!AudioSys.musicOn); renderOptions(); AudioSys.sfx('click'); });
     $('toggleFullscreen').addEventListener('click', ()=>{ clickSfx(); toggleFullscreen(); });
+    $('toggleAutoFullscreen').addEventListener('click', ()=>{
+      clickSfx();
+      save.options.autoFullscreen = save.options.autoFullscreen === false;
+      persist(); syncCloud(); renderOptions();
+      if (save.options.autoFullscreen !== isFullscreen()) toggleFullscreen();
+    });
     document.addEventListener('fullscreenchange', ()=>{ renderOptions(); setTimeout(resize, 120); });
     document.addEventListener('webkitfullscreenchange', ()=>{ renderOptions(); setTimeout(resize, 120); });
     $('resetSave').addEventListener('click', ()=>{
       if (confirm('Apagar todo o progresso?')){ localStorage.removeItem(SAVE_KEY); save = loadSave(); AudioSys.sfx('click'); renderOptions(); syncMenuStats(); renderUpgradesScreen(); renderSkillScreen(); renderPetsScreen(); renderHeroesScreen(); syncCloud(); }
     });
 
-    // unlock audio on first touch
-    const unlock = ()=>{ AudioSys.init(); AudioSys.resume(); window.removeEventListener('pointerdown', unlock); window.removeEventListener('touchstart', unlock); };
+    // Tela cheia automática no primeiro toque (navegadores exigem gesto do usuário)
+    let autoFsTried = false;
+    const triggerAutoFs = ()=>{
+      if (autoFsTried) return;
+      autoFsTried = true;
+      if (save.options.autoFullscreen === false || !fullscreenAvailable() || isFullscreen()) return;
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) Promise.resolve(req.call(el)).catch(()=>{});
+    };
+    // unlock audio + tela cheia no primeiro toque
+    const unlock = ()=>{
+      AudioSys.init(); AudioSys.resume(); triggerAutoFs();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('click', unlock);
+    };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('touchstart', unlock);
+    window.addEventListener('click', unlock);
   }
 
   async function initAccount(){
