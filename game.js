@@ -244,10 +244,13 @@
     selectedHero: 'cavaleiro',
     selectedWeapon: 'espada',
     selectedClass: 'guerreiro',
+    unlockedClasses: [],      // vazio = precisa roletar personagem inicial
+    rouletteDone: false,
     level: 1, xp: 0,
     skillLevels: {},
     selectedPet: 'none',
     unlockedPets: { none:true },
+    petLevels: {},
     account: { name:'' },
     options: { music:true, sfx:true }
   });
@@ -263,7 +266,18 @@
       s.skillLevels = s.skillLevels || {};
       s.unlockedPets = Object.assign({none:true}, s.unlockedPets||{});
       s.selectedPet = s.selectedPet || 'none';
+      s.petLevels = s.petLevels || {};
       s.account = Object.assign({name:''}, s.account||{});
+      // migração: saves antigos (já tinham progresso) não perdem classes
+      if (!Array.isArray(s.unlockedClasses) || (s.unlockedClasses.length===0 && s.rouletteDone===undefined && (s.runs>0 || s.totalKills>0 || s.gold>0 || s.level>1))){
+        s.unlockedClasses = ['guerreiro','mago','arqueiro','ladino'];
+        s.rouletteDone = true;
+      } else {
+        s.unlockedClasses = Array.isArray(s.unlockedClasses) ? s.unlockedClasses : [];
+        s.rouletteDone = !!s.rouletteDone;
+      }
+      // se por algum motivo não tem classe selecionada válida
+      if (s.unlockedClasses.length>0 && !s.unlockedClasses.includes(s.selectedClass)) s.selectedClass = s.unlockedClasses[0];
       return s;
     } catch { return defaultSave(); }
   }
@@ -692,28 +706,31 @@
     arma:    { name:'Arma',    color:'#e6d06a' },
   };
 
-  // Mascotes: cada um dá um efeito diferente (1 equipado por vez)
+  // Mascotes: cada um dá um efeito diferente (1 equipado por vez). Têm NÍVEL (evoluem bem).
+  const PET_MAX = 5;
   const PETS = [
-    { id:'none', name:'Sem Mascote', icon:'⭕', cost:0, desc:'Nenhum efeito.', effect:'Sem bônus.' },
-    { id:'dragao', name:'Dragãozinho', icon:'🐲', cost:400, desc:'Cospe brasas que queimam inimigos próximos.',
-      effect:'Queimadura em área: 6 dano/s por 2s a cada 1.2s (raio 90).',
-      apply(g){ g.petState.auraDmg=6; g.petState.auraR=90; g.petState.auraCd=0; g.petState.auraEvery=1.2; g.petState.burn=2; } },
-    { id:'lobo', name:'Lobo', icon:'🐺', cost:450, desc:'Morde o inimigo mais próximo.',
-      effect:'Mordida: 18 dano a cada 1.1s no inimigo mais próximo (raio 120).',
-      apply(g){ g.petState.biteDmg=18; g.petState.biteCd=0; g.petState.biteEvery=1.1; g.petState.biteR=120; } },
-    { id:'fada', name:'Fada', icon:'🧚', cost:500, desc:'Cura você com luz mágica.',
-      effect:'Cura +1 HP a cada 7s.',
-      apply(g){ g.petState.heal=1; g.petState.healCd=7; g.petState.healEvery=7; } },
-    { id:'coruja', name:'Coruja', icon:'🦉', cost:350, desc:'Encontra XP e amplia sua coleta.',
-      effect:'+25% alcance de coleta e +10% XP ganho.',
-      apply(g){ g.stats.pickup *= 1.25; g.stats.xpMult *= 1.10; } },
-    { id:'morcego', name:'Morcego', icon:'🦇', cost:600, desc:'Drena a vida dos inimigos.',
-      effect:'+5% do dano causado vira vida (roubo de vida real, limite 2 HP/s).',
-      apply(g){ g.stats.lifeStealPct += 0.05; } },
-    { id:'tartaruga', name:'Tartaruga', icon:'🐢', cost:550, desc:'Protege você com casco duro.',
-      effect:'+12% redução de dano recebido.',
-      apply(g){ g.stats.armor = Math.min(0.7, (g.stats.armor||0) + 0.12); } },
+    { id:'none', name:'Sem Mascote', icon:'⭕', cost:0, reqLv:1, desc:'Nenhum efeito.', effect:(lv)=>'Sem bônus.' },
+    { id:'dragao', name:'Dragãozinho', icon:'🐲', cost:1500, reqLv:2, desc:'Cospe brasas que queimam inimigos próximos.',
+      effect:(lv)=>`Aura de fogo: ${4+lv*2} dano/s por 2s a cada ${(1.4-lv*0.1).toFixed(1)}s (raio ${80+lv*10}) [Nv ${lv}/${PET_MAX}]`,
+      apply(g,lv){ g.petState.auraDmg=4+lv*2; g.petState.auraR=80+lv*10; g.petState.auraCd=0; g.petState.auraEvery=Math.max(0.6,1.4-lv*0.1); g.petState.burn=2; } },
+    { id:'lobo', name:'Lobo', icon:'🐺', cost:1800, reqLv:3, desc:'Morde o inimigo mais próximo.',
+      effect:(lv)=>`Mordida: ${12+lv*6} dano a cada ${(1.3-lv*0.1).toFixed(1)}s (raio ${110+lv*10}) [Nv ${lv}/${PET_MAX}]`,
+      apply(g,lv){ g.petState.biteDmg=12+lv*6; g.petState.biteCd=0; g.petState.biteEvery=Math.max(0.6,1.3-lv*0.1); g.petState.biteR=110+lv*10; } },
+    { id:'fada', name:'Fada', icon:'🧚', cost:2000, reqLv:4, desc:'Cura você com luz mágica.',
+      effect:(lv)=>`Cura +${1+Math.floor(lv/2)} HP a cada ${Math.max(3,8-lv)}s [Nv ${lv}/${PET_MAX}]`,
+      apply(g,lv){ g.petState.heal=1+Math.floor(lv/2); g.petState.healCd=Math.max(3,8-lv); g.petState.healEvery=Math.max(3,8-lv); } },
+    { id:'coruja', name:'Coruja', icon:'🦉', cost:1200, reqLv:2, desc:'Encontra XP e amplia sua coleta.',
+      effect:(lv)=>`+${20+lv*10}% alcance de coleta e +${8+lv*4}% XP [Nv ${lv}/${PET_MAX}]`,
+      apply(g,lv){ g.stats.pickup *= (1 + 0.20 + lv*0.10); g.stats.xpMult *= (1 + 0.08 + lv*0.04); } },
+    { id:'morcego', name:'Morcego', icon:'🦇', cost:2600, reqLv:5, desc:'Drena a vida dos inimigos.',
+      effect:(lv)=>`+${3+lv*2}% do dano causado vira vida (limite 2 HP/s) [Nv ${lv}/${PET_MAX}]`,
+      apply(g,lv){ g.stats.lifeStealPct += (0.03 + lv*0.02); } },
+    { id:'tartaruga', name:'Tartaruga', icon:'🐢', cost:2200, reqLv:4, desc:'Protege você com casco duro.',
+      effect:(lv)=>`+${8+lv*4}% redução de dano recebido [Nv ${lv}/${PET_MAX}]`,
+      apply(g,lv){ g.stats.armor = Math.min(0.7, (g.stats.armor||0) + 0.08 + lv*0.04); } },
   ];
+  function petLevel(id){ return Math.max(1, Math.min(PET_MAX, (save.petLevels && save.petLevels[id])||1)); }
+  function petUpCost(pet, lv){ return Math.round(pet.cost * (0.9 + lv*0.6)); } // caro de upar
   function getPet(){ return PETS.find(p=>p.id===save.selectedPet) || PETS[0]; }
   let selectedClassId = save.selectedClass || 'guerreiro';
 
@@ -1008,22 +1025,37 @@
     for(const pet of PETS){
       const owned = !!save.unlockedPets[pet.id];
       const equipped = save.selectedPet === pet.id;
-      const canBuy = !owned && save.gold >= pet.cost;
+      const locked = (pet.reqLv||1) > save.level;
+      const canBuy = !owned && !locked && save.gold >= pet.cost;
+      const lv = petLevel(pet.id);
+      const maxed = lv >= PET_MAX;
+      const upCost = petUpCost(pet, lv);
+      const canUp = owned && !maxed && save.gold >= upCost && pet.id !== 'none';
       const card = document.createElement('div'); card.className='card';
+      const eff = (typeof pet.effect==='function') ? pet.effect(owned?lv:1) : pet.effect;
+      const nextEff = (typeof pet.effect==='function' && owned && !maxed) ? pet.effect(lv+1) : '';
       card.innerHTML = `
         <div class="card-icon" style="font-size:28px">${pet.icon}</div>
         <div class="card-body">
-          <div class="card-title">${pet.name} ${equipped?'<span style="color:#9fe3a1;font-size:12px">(equipado)</span>':''}</div>
+          <div class="card-title">${pet.name} ${equipped?'<span style="color:#9fe3a1;font-size:12px">(equipado)</span>':''} ${owned && pet.id!=='none'?`<span style="color:#f0d48a;font-size:12px">Nv ${lv}/${PET_MAX}</span>`:''}</div>
           <div class="card-desc">${pet.desc}</div>
-          <div class="card-meta teffect">▶ ${pet.effect}${(!owned && pet.cost>0)?`<br>Custo: 🪙 ${pet.cost}`:''}</div>
+          <div class="card-meta teffect">▶ ${eff}${nextEff?`<br><span style="color:#9fe3a1">Próx. nível: ${nextEff}</span>`:''}${(!owned && pet.cost>0)?`<br>${locked?`🔒 Requer nível geral ${pet.reqLv}`:`Custo: 🪙 ${pet.cost}`}`:''}${(owned && !maxed && pet.id!=='none')?`<br>Upar: 🪙 ${upCost}`:''}${maxed && pet.id!=='none'?'<br>Nível máximo':''}</div>
         </div>
-        <button class="buy-btn" ${(!owned && !canBuy)?'disabled':''}>${owned ? (equipped?'Equipado':'Equipar') : `🪙 ${pet.cost}`}</button>`;
-      card.querySelector('button').addEventListener('click', ()=>{
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button class="buy-btn act-main" ${(!owned && !canBuy)?'disabled':''}>${owned ? (equipped?'Equipado':'Equipar') : (locked?'🔒':'🪙 '+pet.cost)}</button>
+          ${(owned && pet.id!=='none' && !maxed)?`<button class="buy-btn act-up" ${(!canUp)?'disabled':''}>Upar 🪙 ${upCost}</button>`:''}
+        </div>`;
+      card.querySelector('.act-main').addEventListener('click', ()=>{
         if(!owned){
-          if(save.gold < pet.cost) return;
-          save.gold -= pet.cost; save.unlockedPets[pet.id]=true; AudioSys.sfx('buy');
+          if(locked || save.gold < pet.cost) return;
+          save.gold -= pet.cost; save.unlockedPets[pet.id]=true; save.petLevels[pet.id]=1; AudioSys.sfx('buy');
         }
         save.selectedPet = pet.id; persist(); renderPetsScreen(); syncMenuStats();
+      });
+      const upBtn = card.querySelector('.act-up');
+      if (upBtn) upBtn.addEventListener('click', ()=>{
+        if(!canUp) return;
+        save.gold -= upCost; save.petLevels[pet.id]=lv+1; persist(); AudioSys.sfx('buy'); renderPetsScreen(); syncMenuStats();
       });
       box.appendChild(card);
     }
@@ -1170,22 +1202,42 @@
     }
   }
 
+  const CLASS_UNLOCK = { guerreiro:{cost:0, reqLv:1}, mago:{cost:1200, reqLv:2}, arqueiro:{cost:1200, reqLv:2}, ladino:{cost:1800, reqLv:3} };
+  function isClassUnlocked(id){ return (save.unlockedClasses||[]).includes(id); }
+
   function renderClassSelect(){
+    // primeiro acesso: roleta inicial (ganha 1 personagem grátis)
+    if (!save.rouletteDone && (!save.unlockedClasses || save.unlockedClasses.length===0)){
+      renderRoulette(); return;
+    }
     const list = $('classList'); list.innerHTML='';
+    const next = UPGRADE_DEFS.filter(d=>d.reqLv===save.level+1).length;
+    const info = document.createElement('div'); info.className='tree-info';
+    info.innerHTML = `<b>Seus personagens</b> <span style="color:#d8cab0;font-size:11px">• comece com 1 e desbloqueie os outros com 🪙 + nível</span>
+      <div class="card-meta lvl-meta">⭐ Nível geral ${save.level} • ${unlockedCountAt(save.level)}/${UPGRADE_DEFS.length} habilidades${next?` • próximo nível libera +${next}`:''}</div>`;
+    list.appendChild(info);
     for(const c of CLASSES){
+      const owned = isClassUnlocked(c.id);
+      const u = CLASS_UNLOCK[c.id] || {cost:1500,reqLv:2};
+      const locked = save.level < (u.reqLv||1);
+      const canBuy = !owned && !locked && save.gold >= u.cost;
       const card = document.createElement('div'); card.className='card';
       card.innerHTML = `
         <div class="card-icon">${c.icon}</div>
         <div class="card-body">
-          <div class="card-title">${c.name}</div>
+          <div class="card-title">${c.name} ${owned?'<span style="color:#9fe3a1;font-size:12px">(desbloqueado)</span>':''}</div>
           <div class="card-desc">${c.desc}</div>
           <div class="card-meta" style="color:#9be59b">Bônus: ${c.buffs.join(' • ')}</div>
           <div class="card-meta" style="color:#ffb3a8">Fraqueza: ${c.nerfs.join(' • ')}</div>
           <div class="card-meta" style="color:#f0d48a">${(HEROES.find(h=>h.id===c.hero)?.icon||'')} ${(HEROES.find(h=>h.id===c.hero)?.name||'')} • ${(WEAPONS_META.find(w=>w.id===c.weapon)?.icon||'')} ${(WEAPONS_META.find(w=>w.id===c.weapon)?.name||'')}</div>
-          ${(()=>{ const next=UPGRADE_DEFS.filter(d=>d.reqLv===save.level+1).length; return `<div class="card-meta lvl-meta">⭐ Nível geral ${save.level} • ${unlockedCountAt(save.level)}/${UPGRADE_DEFS.length} habilidades${next?` • próximo nível libera +${next}`:''}</div>`; })()}
+          ${(!owned)?`<div class="card-meta">${locked?`🔒 Requer nível geral ${u.reqLv}`:`🔓 Desbloquear: 🪙 ${u.cost}`}</div>`:''}
         </div>
-        <button class="buy-btn">Escolher</button>`;
+        <button class="buy-btn" ${(!owned && !canBuy)?'disabled':''}>${owned?'Jogar':(locked?'🔒':`🪙 ${u.cost}`)}</button>`;
       card.querySelector('button').addEventListener('click', ()=>{
+        if(!owned){
+          if(locked || save.gold < u.cost) return;
+          save.gold -= u.cost; save.unlockedClasses.push(c.id); persist(); AudioSys.sfx('buy'); renderClassSelect(); syncMenuStats(); return;
+        }
         selectedClassId = c.id;
         save.selectedClass = c.id;
         persist();
@@ -1194,6 +1246,47 @@
       });
       list.appendChild(card);
     }
+  }
+
+  function renderRoulette(){
+    const list = $('classList'); list.innerHTML='';
+    const box = document.createElement('div'); box.className='card'; box.style.flexDirection='column'; box.style.alignItems='stretch';
+    box.innerHTML = `
+      <div class="card-body" style="text-align:center">
+        <div class="card-title" style="font-size:20px">🎰 Roleta de Personagem</div>
+        <div class="card-desc">Gire para ganhar seu PRIMEIRO personagem grátis. Os outros você desbloqueia com nível e bastante ouro.</div>
+        <div id="rouletteShow" style="font-size:54px;margin:16px 0">❓</div>
+        <div id="rouletteName" style="font-size:16px;color:#f0d48a;min-height:22px">Pronto para girar?</div>
+        <div class="card-meta" style="margin-top:8px">Personagens: ${CLASSES.map(c=>c.icon+' '+c.name).join(' • ')}</div>
+      </div>
+      <button id="spinBtn" class="buy-btn" style="width:100%;font-size:16px;padding:12px">GIRAR!</button>`;
+    list.appendChild(box);
+    const show = box.querySelector('#rouletteShow');
+    const name = box.querySelector('#rouletteName');
+    const spinBtn = box.querySelector('#spinBtn');
+    let spinning=false;
+    spinBtn.addEventListener('click', ()=>{
+      if(spinning) return; spinning=true; spinBtn.disabled=true; AudioSys.sfx('click');
+      let ticks=0; const total=26 + Math.floor(Math.random()*10);
+      const timer = setInterval(()=>{
+        const c = CLASSES[ticks % CLASSES.length];
+        show.textContent = c.icon; name.textContent = c.name;
+        AudioSys.sfx('click');
+        ticks++;
+        if(ticks >= total){
+          clearInterval(timer);
+          const chosen = CLASSES[Math.floor(Math.random()*CLASSES.length)];
+          show.textContent = chosen.icon; name.textContent = 'Você ganhou: ' + chosen.name + '!';
+          save.unlockedClasses = [chosen.id];
+          save.selectedClass = chosen.id; selectedClassId = chosen.id;
+          save.rouletteDone = true;
+          persist(); syncMenuStats(); AudioSys.sfx('level');
+          spinBtn.textContent = 'Jogar com ' + chosen.name;
+          spinBtn.disabled=false;
+          spinBtn.onclick = ()=>{ AudioSys.sfx('click'); startRun(); };
+        }
+      }, 90);
+    });
   }
 
   // ---------- Background image (user-provided) ----------
@@ -1220,6 +1313,11 @@
 
   // ---------- Game creation ----------
   function newGame(){
+    // garante que só joga com classe desbloqueada
+    if (!isClassUnlocked(selectedClassId)){
+      selectedClassId = (save.unlockedClasses && save.unlockedClasses[0]) || 'guerreiro';
+      save.selectedClass = selectedClassId;
+    }
     const cls = CLASSES.find(c=>c.id===selectedClassId) || CLASSES[0];
     const hero = HEROES.find(h=>h.id===cls.hero) || HEROES[0];
     const mb = metaBonus();
@@ -1238,6 +1336,7 @@
       enemies:[], projs:[], enemyProjs:[], orbs:[], coins:[], magnets:[], particles:[], texts:[], rings:[], axes:[],
       magnetTimer: rand(60, 120), magnetActive: 0,
       pendingMeteors: [], bolts: [], delayed: [], furyTimer: 0, furyStacks: 0,
+      chests: [], chestTimer: 18,
       kills:0, goldRun:0, level:1, xp:0, xpNext:25,
       weapons: { sword:{level:0,cd:0}, arrow:{level:0,cd:0}, bolt:{level:0,cd:0}, fire:{level:0,cd:0}, axe:{level:0,cd:0}, dagger:{level:0,cd:0}, spear:{level:0,cd:0}, hammer:{level:0,cd:0}, nova:{level:0,cd:0}, meteor:{level:0,cd:0}, boomerang:{level:0,cd:0}, lightning:{level:0,cd:0} },
       metaLevel: save.level,
@@ -1268,7 +1367,7 @@
     }
     // aplica efeito do mascote equipado
     const pet = PETS.find(p=>p.id===g.petId) || PETS[0];
-    if (pet && pet.apply) pet.apply(g);
+    if (pet && pet.apply) pet.apply(g, petLevel(pet.id));
     return g;
   }
 
@@ -1871,6 +1970,67 @@
     }
   }
 
+  // Baú no mapa: abre e dá uma melhoria instantânea
+  function spawnChest(){
+    const p = game.player;
+    const a = rand(0, Math.PI*2);
+    const d = rand(160, 420);
+    const x = clamp(p.x + Math.cos(a)*d, 60, WORLD.w-60);
+    const y = clamp(p.y + Math.sin(a)*d, 60, WORLD.h-60);
+    game.chests.push({x,y,r:16,anim:0});
+    addRing(x,y,36,'#f0d080',0.4);
+    addText(p.x,p.y-52,'📦 BAÚ NO MAPA!','#f0d080');
+    AudioSys.sfx('level');
+  }
+  function openChest(ch){
+    ch.dead = true;
+    const pool = getAvailableUpgrades();
+    const pick = pool[Math.floor(Math.random()*pool.length)];
+    if (!pick) return;
+    // melhoria instantânea (1 nível)
+    pick.apply(game);
+    game.upgradesTaken[pick.id] = (game.upgradesTaken[pick.id]||0) + 1;
+    addRing(ch.x,ch.y,70,'#ffe28a',0.5);
+    addParticle(ch.x,ch.y,'#ffe28a',18,110,4,0.5);
+    addParticle(ch.x,ch.y,'#ffffff',8,80,3,0.4);
+    addText(ch.x, ch.y-26, 'BAÚ!', '#ffe28a');
+    addText(game.player.x, game.player.y-56, '✨ '+pick.name, '#ffe8a0');
+    AudioSys.sfx('level');
+    ensureAxes();
+  }
+  function updateChests(dt){
+    game.chestTimer -= dt;
+    if (game.chestTimer <= 0 && game.chests.length < 2){
+      spawnChest();
+      game.chestTimer = rand(35, 55);
+    }
+    for(const ch of game.chests){ ch.anim = (ch.anim||0)+dt; }
+    const p = game.player;
+    for(const ch of game.chests){
+      if (ch.dead) continue;
+      if (dist2(p.x,p.y,ch.x,ch.y) <= (p.r+ch.r+6)*(p.r+ch.r+6)) openChest(ch);
+    }
+    game.chests = game.chests.filter(c=>!c.dead);
+  }
+  function drawChests(){
+    for(const ch of game.chests){
+      const s = worldToScreen(ch.x,ch.y + Math.sin(ch.anim*3)*2);
+      const sc = Math.max(2, VIEW.pickupScale*VIEW.zoom);
+      ctx.save(); ctx.translate(s.x,s.y);
+      ctx.fillStyle='rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(0,10*sc/3,8*sc/3,3*sc/3,0,0,Math.PI*2); ctx.fill();
+      const P=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x*sc/3),Math.round(y*sc/3),Math.ceil(w*sc/3),Math.ceil(h*sc/3));};
+      P(-8,-6,16,10,'#8a5a2a');
+      P(-8,-10,16,5,'#a06a36');
+      P(-8,-6,16,1,'#5a3416');
+      P(-1,-5,2,4,'#f0c850');
+      P(-9,-10,1,10,'#5a3416'); P(8,-10,1,10,'#5a3416');
+      P(-8,-11,16,1,'#c88a4a');
+      ctx.globalAlpha = 0.6 + Math.sin(ch.anim*4)*0.2;
+      ctx.fillStyle='#ffe8a0'; ctx.fillRect(-2*sc/3, -14*sc/3, 4*sc/3, 2*sc/3);
+      ctx.restore();
+    }
+  }
+
   function updatePickups(dt){
     const p = game.player;
     // ímã a cada 60s
@@ -1888,6 +2048,7 @@
         collectMagnet(m); game.magnets.splice(i,1);
       }
     }
+    updateChests(dt);
     for(let i=game.orbs.length-1;i>=0;i--){
       const o=game.orbs[i];
       if (game.magnetActive > 0){
@@ -2551,6 +2712,7 @@
       const bob = Math.sin(game.time*6 + c.x)*2*VIEW.zoom;
       ctx.drawImage(SPRITES.coin, s.x-cw/2, s.y-ch/2+bob, cw, ch);
     }
+    drawChests();
   }
 
   function drawRings(){
