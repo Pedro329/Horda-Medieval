@@ -203,6 +203,80 @@
     await supa.auth.signOut();
     currentUser = null;
   }
+
+  // ---------- Sync de progresso na nuvem (conta) ----------
+  function buildCloudSave(){
+    // só progresso (nada de segredo). versão pra compatibilidade futura.
+    return {
+      v: 2,
+      gold: save.gold, bestTime: save.bestTime, totalKills: save.totalKills, runs: save.runs,
+      upgrades: save.upgrades,
+      unlockedHeroes: save.unlockedHeroes, unlockedWeapons: save.unlockedWeapons,
+      selectedHero: save.selectedHero, selectedWeapon: save.selectedWeapon, selectedClass: save.selectedClass,
+      unlockedClasses: save.unlockedClasses, rouletteDone: save.rouletteDone, rouletteV2: save.rouletteV2,
+      level: save.level, xp: save.xp, skillLevels: save.skillLevels,
+      selectedPet: save.selectedPet, unlockedPets: save.unlockedPets, petLevels: save.petLevels,
+      options: save.options,
+      updatedAt: Date.now(),
+    };
+  }
+  function isBetterCloudSave(cloud, local){
+    if(!cloud) return false;
+    const score = (s)=> ( (s.level||1)*100000 ) + ((s.totalKills||0)*10) + ((s.bestTime||0)) + ((s.gold||0)*0.01) + ((s.runs||0)*5);
+    return score(cloud) > score(local);
+  }
+  function applyCloudSave(cloud){
+    if(!cloud || typeof cloud !== 'object') return;
+    const base = defaultSave();
+    const merged = Object.assign(base, cloud);
+    merged.upgrades = Object.assign(base.upgrades, cloud.upgrades||{});
+    merged.options = Object.assign(base.options, cloud.options||{});
+    merged.unlockedPets = Object.assign({none:true}, cloud.unlockedPets||{});
+    merged.petLevels = cloud.petLevels || {};
+    merged.skillLevels = cloud.skillLevels || {};
+    merged.unlockedClasses = Array.isArray(cloud.unlockedClasses) ? cloud.unlockedClasses : base.unlockedClasses;
+    // mantém campos locais de conta
+    merged.account = save.account || {name:''};
+    // normaliza flags
+    merged.level = Math.max(1, merged.level|0 || 1);
+    merged.xp = Math.max(0, merged.xp|0);
+    // aplica
+    for(const k of Object.keys(merged)) save[k]=merged[k];
+    persist();
+  }
+  let _lastCloudPush = 0;
+  async function pushCloudSave(force=false){
+    if(!supa) return;
+    try{
+      await refreshSession();
+      if(!currentUser) return;
+      const now = Date.now();
+      if(!force && now - _lastCloudPush < 15000) return; // evita spam
+      _lastCloudPush = now;
+      const row = { user_id: currentUser.id, save: buildCloudSave(), updated_at: new Date().toISOString() };
+      await supa.from('saves').upsert(row, { onConflict: 'user_id' });
+    }catch(err){ console.warn('cloud push failed', err); }
+  }
+  async function pullCloudSave(){
+    if(!supa) return {status:'no-supa'};
+    try{
+      await refreshSession();
+      if(!currentUser) return {status:'no-user'};
+      const { data, error } = await supa.from('saves').select('save,updated_at').eq('user_id', currentUser.id).maybeSingle();
+      if(error) throw error;
+      const cloud = data && data.save ? data.save : null;
+      if(!cloud) return {status:'empty'};
+      if(isBetterCloudSave(cloud, save)){
+        applyCloudSave(cloud);
+        return {status:'pulled'};
+      } else {
+        // local é melhor/igual -> sobe o local
+        await pushCloudSave(true);
+        return {status:'pushed'};
+      }
+    }catch(err){ console.warn('cloud pull failed', err); return {status:'error', err}; }
+  }
+  function syncCloud(){ pushCloudSave(false).catch(()=>{}); }
   async function submitScore(run){
     // envia só se logado; nunca bloqueia o jogo
     if(!supa) return;
@@ -268,12 +342,21 @@
       s.selectedPet = s.selectedPet || 'none';
       s.petLevels = s.petLevels || {};
       s.account = Object.assign({name:''}, s.account||{});
-      // migração: saves antigos (já tinham progresso) não perdem classes
-      if (!Array.isArray(s.unlockedClasses) || (s.unlockedClasses.length===0 && s.rouletteDone===undefined && (s.runs>0 || s.totalKills>0 || s.gold>0 || s.level>1))){
-        s.unlockedClasses = ['guerreiro','mago','arqueiro','ladino'];
-        s.rouletteDone = true;
+      // migração de classes/roleta
+      s.unlockedClasses = Array.isArray(s.unlockedClasses) ? s.unlockedClasses : [];
+      // v2: roleta deve aparecer PARA TODO MUNDO (inclusive quem já jogou antes), uma vez.
+      // Quem já tinha progresso mantém as classes desbloqueadas (não perde nada); a roleta só é exibida.
+      if (s.rouletteV2 === undefined) {
+        const hadProgress = (s.runs>0 || s.totalKills>0 || s.gold>0 || s.level>1 || (s.bestTime||0)>0);
+        if (hadProgress && s.unlockedClasses.length===0) {
+          // save antigo antes do sistema de classes: libera todas (não pune)
+          s.unlockedClasses = ['guerreiro','mago','arqueiro','ladino'];
+        }
+        // força mostrar a roleta uma vez para todos que ainda não viram a v2
+        s.rouletteDone = false;
+        s.rouletteV2 = false;
       } else {
-        s.unlockedClasses = Array.isArray(s.unlockedClasses) ? s.unlockedClasses : [];
+        s.rouletteV2 = !!s.rouletteV2;
         s.rouletteDone = !!s.rouletteDone;
       }
       // se por algum motivo não tem classe selecionada válida
@@ -968,7 +1051,7 @@
       btn.addEventListener('click', ()=>{
         if (maxed) return;
         if (save.gold < cost) return;
-        save.gold -= cost; save.upgrades[def.id] = lvl+1; persist(); AudioSys.sfx('buy'); renderUpgradesScreen();
+        save.gold -= cost; save.upgrades[def.id] = lvl+1; persist(); syncCloud(); AudioSys.sfx('buy'); renderUpgradesScreen();
       });
       list.appendChild(card);
     }
@@ -1011,7 +1094,7 @@
           if (!can) return;
           save.gold -= cost;
           save.skillLevels[def.id] = bonus + 1;
-          persist(); AudioSys.sfx('buy'); renderSkillScreen();
+          persist(); syncCloud(); AudioSys.sfx('buy'); renderSkillScreen();
         });
         box.appendChild(card);
       }
@@ -1050,18 +1133,25 @@
           if(locked || save.gold < pet.cost) return;
           save.gold -= pet.cost; save.unlockedPets[pet.id]=true; save.petLevels[pet.id]=1; AudioSys.sfx('buy');
         }
-        save.selectedPet = pet.id; persist(); renderPetsScreen(); syncMenuStats();
+        save.selectedPet = pet.id; persist(); syncCloud(); renderPetsScreen(); syncMenuStats();
       });
       const upBtn = card.querySelector('.act-up');
       if (upBtn) upBtn.addEventListener('click', ()=>{
         if(!canUp) return;
-        save.gold -= upCost; save.petLevels[pet.id]=lv+1; persist(); AudioSys.sfx('buy'); renderPetsScreen(); syncMenuStats();
+        save.gold -= upCost; save.petLevels[pet.id]=lv+1; persist(); syncCloud(); AudioSys.sfx('buy'); renderPetsScreen(); syncMenuStats();
       });
       box.appendChild(card);
     }
   }
 
   function fmtTimeSec(s){ s=Math.max(0,Math.floor(s||0)); const m=Math.floor(s/60); const ss=String(s%60).padStart(2,'0'); return m+':'+ss; }
+  function refreshAccountMenu(){
+    const el = $('accountMenuStatus');
+    if(!el) return;
+    if(currentUser){ el.textContent = '☁️ Logado: ' + (currentUser.email||'conta') + ' • progresso salvo na nuvem'; el.style.color='#9fe3a1'; }
+    else { el.textContent = 'Não logado • entre para salvar seu progresso na nuvem'; el.style.color='#d8cab0'; }
+  }
+
   async function renderRankScreen(){
     syncMenuStats();
     $('accountName').value = (save.account && save.account.name) || '';
@@ -1069,14 +1159,15 @@
     const msg = $('rankMsg'); msg.textContent='';
     try{ await refreshSession(); }catch(e){}
     if(currentUser){
-      status.textContent = 'Logado: ' + (currentUser.email||currentUser.id) + ' • sua pontuação será publicada ao fim da run';
+      status.textContent = 'Logado: ' + (currentUser.email||currentUser.id) + ' • progresso e pontuação sincronizam nesta conta';
       $('logoutBtn').style.display='';
       $('loginBtn').textContent='Reenviar link';
     } else {
-      status.textContent = 'Offline/local • entre com e-mail para publicar no ranking global';
+      status.textContent = 'Não logado • entre com e-mail para salvar seu progresso e usar em outro celular';
       $('logoutBtn').style.display='none';
       $('loginBtn').textContent='Entrar / Registrar';
     }
+    refreshAccountMenu();
     const box = $('rankList'); box.innerHTML='';
     // topo local
     const local = document.createElement('div'); local.className='card';
@@ -1206,8 +1297,8 @@
   function isClassUnlocked(id){ return (save.unlockedClasses||[]).includes(id); }
 
   function renderClassSelect(){
-    // primeiro acesso: roleta inicial (ganha 1 personagem grátis)
-    if (!save.rouletteDone && (!save.unlockedClasses || save.unlockedClasses.length===0)){
+    // roleta inicial (aparece uma vez para todo mundo; não remove progresso de quem já jogava)
+    if (!save.rouletteDone){
       renderRoulette(); return;
     }
     const list = $('classList'); list.innerHTML='';
@@ -1236,11 +1327,12 @@
       card.querySelector('button').addEventListener('click', ()=>{
         if(!owned){
           if(locked || save.gold < u.cost) return;
-          save.gold -= u.cost; save.unlockedClasses.push(c.id); persist(); AudioSys.sfx('buy'); renderClassSelect(); syncMenuStats(); return;
+          save.gold -= u.cost; save.unlockedClasses.push(c.id); persist(); syncCloud(); AudioSys.sfx('buy'); renderClassSelect(); syncMenuStats(); return;
         }
         selectedClassId = c.id;
         save.selectedClass = c.id;
         persist();
+        syncCloud();
         AudioSys.sfx('click');
         startRun();
       });
@@ -1277,10 +1369,13 @@
           clearInterval(timer);
           const chosen = CLASSES[Math.floor(Math.random()*CLASSES.length)];
           show.textContent = chosen.icon; name.textContent = 'Você ganhou: ' + chosen.name + '!';
-          save.unlockedClasses = [chosen.id];
+          // dá o personagem sorteado (não apaga os que já tinha)
+          if (!Array.isArray(save.unlockedClasses)) save.unlockedClasses = [];
+          if (!save.unlockedClasses.includes(chosen.id)) save.unlockedClasses.push(chosen.id);
           save.selectedClass = chosen.id; selectedClassId = chosen.id;
           save.rouletteDone = true;
-          persist(); syncMenuStats(); AudioSys.sfx('level');
+          save.rouletteV2 = true;
+          persist(); syncMenuStats(); syncCloud(); AudioSys.sfx('level');
           spinBtn.textContent = 'Jogar com ' + chosen.name;
           spinBtn.disabled=false;
           spinBtn.onclick = ()=>{ AudioSys.sfx('click'); startRun(); };
@@ -2205,8 +2300,9 @@
     const prevLevel = save.level;
     const gainedLevels = awardXp(xpEarned);
     const newUnlocks = UPGRADE_DEFS.filter(d => d.reqLv > prevLevel && d.reqLv <= save.level).length;
-    // publica no ranking global se estiver logado (não bloqueia)
+    // publica no ranking global se estiver logado (não bloqueia) + salva progresso na nuvem
     submitScore({ time: game.time, kills: game.kills, level: game.level, classId: game.classId }).catch(()=>{});
+    syncCloud();
     const eb = $('endlessBtn');
     document.querySelector('#gameOver .eyebrow').textContent = win ? 'VITÓRIA' : 'FIM DA RUN';
     document.querySelector('#gameOver .eyebrow').classList.toggle('bad', !win);
@@ -2821,6 +2917,7 @@
     $('petsBtn').addEventListener('click', ()=>{ clickSfx(); renderPetsScreen(); showOverlay(petsScreen); });
     $('heroesBtn').addEventListener('click', ()=>{ clickSfx(); renderHeroesScreen(); showOverlay(heroesScreen); });
     $('rankBtn').addEventListener('click', ()=>{ clickSfx(); renderRankScreen(); showOverlay(rankScreen); });
+    $('accountBtn').addEventListener('click', ()=>{ clickSfx(); renderRankScreen(); showOverlay(rankScreen); setTimeout(()=>{ const e=$('accountEmail'); if(e) e.focus(); }, 150); });
     $('optionsBtn').addEventListener('click', ()=>{ clickSfx(); renderOptions(); showOverlay(optionsScreen); });
     $('loginBtn').addEventListener('click', async ()=>{
       clickSfx();
@@ -2829,12 +2926,12 @@
       save.account.name = name; persist();
       if(!email){ $('rankMsg').textContent = 'Digite seu e-mail para receber o link mágico de login.'; return; }
       $('rankMsg').textContent = 'Enviando link mágico...';
-      try{ await signInMagic(email); $('rankMsg').textContent = 'Link enviado! Abra seu e-mail neste celular e clique para entrar.'; }
+      try{ await signInMagic(email); $('rankMsg').textContent = 'Link enviado! Abra seu e-mail neste celular e clique para entrar. Depois volte aqui que o progresso sincroniza.'; }
       catch(e){ $('rankMsg').textContent = 'Falha no login: ' + (e.message||e); }
     });
-    $('logoutBtn').addEventListener('click', async ()=>{ clickSfx(); await signOut(); $('rankMsg').textContent='Você saiu.'; renderRankScreen(); });
+    $('logoutBtn').addEventListener('click', async ()=>{ clickSfx(); await signOut(); $('rankMsg').textContent='Você saiu.'; refreshAccountMenu(); renderRankScreen(); });
     $('refreshRankBtn').addEventListener('click', ()=>{ clickSfx(); renderRankScreen(); });
-    $('accountName').addEventListener('change', ()=>{ save.account.name = ($('accountName').value||'').trim().slice(0,18); persist(); });
+    $('accountName').addEventListener('change', ()=>{ save.account.name = ($('accountName').value||'').trim().slice(0,18); persist(); syncCloud(); });
     document.querySelectorAll('.back-btn').forEach(b=>b.addEventListener('click', ()=>{ clickSfx(); showOverlay(menuEl); syncMenuStats(); }));
     dashBtn.addEventListener('pointerdown', (e)=>{ e.preventDefault(); e.stopPropagation(); triggerDash(); });
     $('pauseBtn').addEventListener('click', ()=>{ clickSfx(); pauseGame(); });
@@ -2849,13 +2946,35 @@
     $('toggleSfx').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.setSfx(!AudioSys.sfxOn); renderOptions(); AudioSys.sfx('click'); });
     $('toggleMusic').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.setMusic(!AudioSys.musicOn); renderOptions(); AudioSys.sfx('click'); });
     $('resetSave').addEventListener('click', ()=>{
-      if (confirm('Apagar todo o progresso?')){ localStorage.removeItem(SAVE_KEY); save = loadSave(); AudioSys.sfx('click'); renderOptions(); syncMenuStats(); renderUpgradesScreen(); renderSkillScreen(); renderPetsScreen(); renderHeroesScreen(); }
+      if (confirm('Apagar todo o progresso?')){ localStorage.removeItem(SAVE_KEY); save = loadSave(); AudioSys.sfx('click'); renderOptions(); syncMenuStats(); renderUpgradesScreen(); renderSkillScreen(); renderPetsScreen(); renderHeroesScreen(); syncCloud(); }
     });
 
     // unlock audio on first touch
     const unlock = ()=>{ AudioSys.init(); AudioSys.resume(); window.removeEventListener('pointerdown', unlock); window.removeEventListener('touchstart', unlock); };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('touchstart', unlock);
+  }
+
+  async function initAccount(){
+    try{
+      await refreshSession();
+      refreshAccountMenu();
+      if(currentUser){
+        const res = await pullCloudSave();
+        refreshAccountMenu();
+        syncMenuStats();
+        // se puxou progresso da nuvem, reflete na tela
+        if(res && res.status==='pulled'){ console.log('Progresso restaurado da nuvem'); }
+      }
+      // se voltou pelo link mágico, o Supabase atualiza a sessão
+      if(supa && supa.auth && supa.auth.onAuthStateChange){
+        supa.auth.onAuthStateChange(async (_ev, session)=>{
+          currentUser = session ? session.user : null;
+          refreshAccountMenu();
+          if(currentUser){ await pullCloudSave(); syncMenuStats(); refreshAccountMenu(); renderPetsScreen(); renderUpgradesScreen(); renderHeroesScreen(); }
+        });
+      }
+    }catch(e){ console.warn('initAccount', e); }
   }
 
   function init(){
@@ -2867,6 +2986,7 @@
     syncMenuStats();
     renderOptions();
     showOverlay(menuEl);
+    initAccount();
     requestAnimationFrame(loop);
   }
 
