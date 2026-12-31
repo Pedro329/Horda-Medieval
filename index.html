@@ -4,6 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#2d5a27" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Horda Medieval" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <title>Horda Medieval</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -49,6 +54,10 @@
           <h1>Horda<br><span>Medieval</span></h1>
           <p class="sub">Sobreviva às hordas. Evolua. Fique mais forte.</p>
         </div>
+        <div class="account-top">
+          <button id="accountTopBtn" class="btn account-pill">☁️ Entrar / Conta</button>
+          <span id="accountTopStatus" class="small">Entre para salvar seu progresso na nuvem</span>
+        </div>
         <div class="level-box">
           <div class="level-row"><span>⭐ Nível <b id="menuLevel">1</b></span><span id="menuLevelXp" class="lvl-xp">0/100 XP</span></div>
           <div class="lvl-bar big"><div id="menuLevelBar"></div></div>
@@ -66,10 +75,8 @@
           <button id="petsBtn" class="btn">🐾 Mascotes</button>
           <button id="heroesBtn" class="btn">🛡 Heróis & Armas</button>
           <button id="rankBtn" class="btn">🏆 Ranking</button>
-          <button id="accountBtn" class="btn small">☁️ Conta / Salvar progresso</button>
           <button id="optionsBtn" class="btn small">⚙ Opções</button>
         </div>
-        <p id="accountMenuStatus" class="footnote">Não logado • entre para salvar seu progresso na nuvem</p>
       </div>
     </div>
 
@@ -136,7 +143,7 @@
     <div id="rankScreen" class="overlay hidden">
       <div class="panel screen-panel">
         <div class="screen-head">
-          <button class="back-btn" data-back="menu">←</button>
+          <button id="rankBackBtn" class="back-btn" data-back="menu">←</button>
           <div>
             <h2>Ranking</h2>
             <p class="screen-sub">Global (Supabase) + seu melhor local</p>
@@ -197,6 +204,10 @@
             <button id="toggleMusic" class="toggle on">ON</button>
           </div>
           <div class="card row">
+            <div><div class="card-title">Tela cheia</div><div id="fullscreenDesc" class="card-desc">Oculta a barra do navegador</div></div>
+            <button id="toggleFullscreen" class="btn small">⛶ Ativar</button>
+          </div>
+          <div class="card row">
             <div><div class="card-title">Apagar progresso</div><div class="card-desc">Zera desbloqueios e ouro</div></div>
             <button id="resetSave" class="btn danger small">Apagar</button>
           </div>
@@ -224,6 +235,7 @@
         <div class="menu-buttons">
           <button id="resumeBtn" class="btn primary">Continuar</button>
           <button id="treeBtn" class="btn">🌳 Árvore de Poderes</button>
+          <button id="pauseAccountBtn" class="btn small">☁️ Conta / Salvar progresso</button>
           <button id="quitBtn" class="btn">Sair para o menu</button>
         </div>
       </div>
@@ -253,6 +265,7 @@
         <div class="menu-buttons">
           <button id="endlessBtn" class="btn hidden">♾ Continuar (Infinito)</button>
           <button id="retryBtn" class="btn primary">Jogar de novo</button>
+          <button id="goAccountBtn" class="btn small">☁️ Conta / Salvar progresso</button>
           <button id="goMenuBtn" class="btn">Menu</button>
         </div>
       </div>

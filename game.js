@@ -775,7 +775,6 @@
   const WORLD = { w: 2400, h: 2400 };
   const VIEW = {
     zoom: 0.85,        // menos zoom: vê mais do cenário
-    bgTile: 980,       // uma cópia do fundo por 980 unidades de mundo (cenário em escala natural)
     charScale: 1.75,   // herói bem legível em tela pequena
     enemyScale: 1.42,
     projScale: 1.5,
@@ -1146,10 +1145,28 @@
 
   function fmtTimeSec(s){ s=Math.max(0,Math.floor(s||0)); const m=Math.floor(s/60); const ss=String(s%60).padStart(2,'0'); return m+':'+ss; }
   function refreshAccountMenu(){
-    const el = $('accountMenuStatus');
-    if(!el) return;
-    if(currentUser){ el.textContent = '☁️ Logado: ' + (currentUser.email||'conta') + ' • progresso salvo na nuvem'; el.style.color='#9fe3a1'; }
-    else { el.textContent = 'Não logado • entre para salvar seu progresso na nuvem'; el.style.color='#d8cab0'; }
+    const el = $('accountTopStatus');
+    const btn = $('accountTopBtn');
+    if(currentUser){
+      const txt = '☁️ Logado: ' + (currentUser.email||'conta') + ' • progresso na nuvem';
+      if(el){ el.textContent = txt; el.style.color='#9fe3a1'; }
+      if(btn) btn.textContent = '☁️ Minha Conta';
+      const old = $('accountMenuStatus');
+      if(old) old.textContent = txt;
+    } else {
+      const txt = 'Entre para salvar seu progresso na nuvem e jogar em outro celular';
+      if(el){ el.textContent = txt; el.style.color='#d8cab0'; }
+      if(btn) btn.textContent = '☁️ Entrar / Conta';
+      const old = $('accountMenuStatus');
+      if(old) old.textContent = txt;
+    }
+  }
+  let rankReturnEl = null;
+  function openRank(fromEl){
+    rankReturnEl = fromEl || null;
+    renderRankScreen();
+    showOverlay(rankScreen);
+    setTimeout(()=>{ const e=$('accountEmail'); if(e && !currentUser) e.focus(); }, 150);
   }
 
   async function renderRankScreen(){
@@ -1252,11 +1269,44 @@
     }
   }
 
+  function isFullscreen(){
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+  function fullscreenAvailable(){
+    const el = document.documentElement;
+    return !!(el.requestFullscreen || el.webkitRequestFullscreen);
+  }
+  async function toggleFullscreen(){
+    try{
+      if (isFullscreen()){
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+      } else {
+        const el = document.documentElement;
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+      }
+    }catch(e){ console.warn('fullscreen', e); }
+    renderOptions();
+    setTimeout(resize, 120);
+  }
   function renderOptions(){
     $('toggleSfx').classList.toggle('on', AudioSys.sfxOn);
     $('toggleSfx').textContent = AudioSys.sfxOn ? 'ON':'OFF';
     $('toggleMusic').classList.toggle('on', AudioSys.musicOn);
     $('toggleMusic').textContent = AudioSys.musicOn ? 'ON':'OFF';
+    const fsBtn = $('toggleFullscreen');
+    const fsDesc = $('fullscreenDesc');
+    if (fsBtn){
+      if (!fullscreenAvailable()){
+        fsBtn.textContent = '⛶ Indisponível';
+        fsBtn.disabled = true;
+        if (fsDesc) fsDesc.textContent = 'No iPhone/iPad: Compartilhar → Adicionar à Tela de Início';
+      } else {
+        fsBtn.textContent = isFullscreen() ? '⛶ Sair' : '⛶ Ativar';
+        if (fsDesc) fsDesc.textContent = isFullscreen() ? 'Tela cheia ativa' : 'Oculta a barra do navegador';
+      }
+    }
   }
 
   function renderTree(){
@@ -1389,7 +1439,8 @@
   let bgReady = false;
   const obstacles = []; // collision rects {x,y,w,h}
   function tryLoadBg(){
-    const candidates = ['assets/fundo.jpg','assets/fundo.png','assets/fundo.jpeg','assets/351058.jpg','assets/351058.png'];
+    // Nova imagem enviada tem prioridade; fundo antigo fica só como fallback.
+    const candidates = ['assets/351565.png','assets/351565.jpg','assets/351565.jpeg','assets/fundo.jpg','assets/fundo.png','assets/fundo.jpeg'];
     let i=0;
     const next = ()=>{
       if (i>=candidates.length){ bgReady=false; obstacles.length=0; return; }
@@ -2496,28 +2547,14 @@
   function drawBackground(){
     ctx.imageSmoothingEnabled = true;
     if (bgReady){
-      // Espelhamento em xadrez: as trilhas da imagem se conectam nas bordas sem emenda dura
-      const tileW = VIEW.bgTile * VIEW.zoom;
-      const tileH = VIEW.bgTile * VIEW.zoom;
-      const c0 = Math.floor(cam.x / VIEW.bgTile);
-      const r0 = Math.floor(cam.y / VIEW.bgTile);
-      const x0 = -(cam.x - c0*VIEW.bgTile) * VIEW.zoom;
-      const y0 = -(cam.y - r0*VIEW.bgTile) * VIEW.zoom;
-      const cols = Math.ceil(W / tileW) + 2;
-      const rows = Math.ceil(H / tileH) + 2;
-      for(let c=c0-1; c<=c0+cols; c++){
-        for(let r=r0-1; r<=r0+rows; r++){
-          const sx = x0 + (c-c0)*tileW;
-          const sy = y0 + (r-r0)*tileH;
-          const flipX = ((c%2)+2)%2 === 1;
-          const flipY = ((r%2)+2)%2 === 1;
-          ctx.save();
-          ctx.translate(sx + (flipX ? tileW : 0), sy + (flipY ? tileH : 0));
-          ctx.scale(flipX ? -1 : 1, flipY ? -1 : 1);
-          ctx.drawImage(bgImage, 0, 0, tileW, tileH);
-          ctx.restore();
-        }
-      }
+      // Fundo ÚNICO: uma única imagem cobre o mapa, SEM repetir e SEM espelhar.
+      const scale = Math.max(WORLD.w / bgImage.width, WORLD.h / bgImage.height);
+      const iw = bgImage.width * scale;
+      const ih = bgImage.height * scale;
+      const ox = (WORLD.w - iw) / 2;
+      const oy = (WORLD.h - ih) / 2;
+      const s = worldToScreen(ox, oy);
+      ctx.drawImage(bgImage, s.x, s.y, iw * VIEW.zoom, ih * VIEW.zoom);
     } else {
       const t = SPRITES.ground;
       const s = 64 * VIEW.zoom;
@@ -2916,8 +2953,10 @@
     $('skillsBtn').addEventListener('click', ()=>{ clickSfx(); renderSkillScreen(); showOverlay(skillScreen); });
     $('petsBtn').addEventListener('click', ()=>{ clickSfx(); renderPetsScreen(); showOverlay(petsScreen); });
     $('heroesBtn').addEventListener('click', ()=>{ clickSfx(); renderHeroesScreen(); showOverlay(heroesScreen); });
-    $('rankBtn').addEventListener('click', ()=>{ clickSfx(); renderRankScreen(); showOverlay(rankScreen); });
-    $('accountBtn').addEventListener('click', ()=>{ clickSfx(); renderRankScreen(); showOverlay(rankScreen); setTimeout(()=>{ const e=$('accountEmail'); if(e) e.focus(); }, 150); });
+    $('rankBtn').addEventListener('click', ()=>{ clickSfx(); openRank(menuEl); });
+    $('accountTopBtn').addEventListener('click', ()=>{ clickSfx(); openRank(menuEl); });
+    $('pauseAccountBtn').addEventListener('click', ()=>{ clickSfx(); openRank(pauseScreen); });
+    $('goAccountBtn').addEventListener('click', ()=>{ clickSfx(); openRank(gameOverEl); });
     $('optionsBtn').addEventListener('click', ()=>{ clickSfx(); renderOptions(); showOverlay(optionsScreen); });
     $('loginBtn').addEventListener('click', async ()=>{
       clickSfx();
@@ -2932,7 +2971,12 @@
     $('logoutBtn').addEventListener('click', async ()=>{ clickSfx(); await signOut(); $('rankMsg').textContent='Você saiu.'; refreshAccountMenu(); renderRankScreen(); });
     $('refreshRankBtn').addEventListener('click', ()=>{ clickSfx(); renderRankScreen(); });
     $('accountName').addEventListener('change', ()=>{ save.account.name = ($('accountName').value||'').trim().slice(0,18); persist(); syncCloud(); });
-    document.querySelectorAll('.back-btn').forEach(b=>b.addEventListener('click', ()=>{ clickSfx(); showOverlay(menuEl); syncMenuStats(); }));
+    document.querySelectorAll('.back-btn').forEach(b=>b.addEventListener('click', ()=>{
+      clickSfx();
+      if(b.id==='rankBackBtn' && rankReturnEl){ const back = rankReturnEl; rankReturnEl=null; showOverlay(back); syncMenuStats(); return; }
+      rankReturnEl = null;
+      showOverlay(menuEl); syncMenuStats();
+    }));
     dashBtn.addEventListener('pointerdown', (e)=>{ e.preventDefault(); e.stopPropagation(); triggerDash(); });
     $('pauseBtn').addEventListener('click', ()=>{ clickSfx(); pauseGame(); });
     $('resumeBtn').addEventListener('click', ()=>{ clickSfx(); resumeGame(); });
@@ -2945,6 +2989,9 @@
 
     $('toggleSfx').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.setSfx(!AudioSys.sfxOn); renderOptions(); AudioSys.sfx('click'); });
     $('toggleMusic').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.setMusic(!AudioSys.musicOn); renderOptions(); AudioSys.sfx('click'); });
+    $('toggleFullscreen').addEventListener('click', ()=>{ clickSfx(); toggleFullscreen(); });
+    document.addEventListener('fullscreenchange', ()=>{ renderOptions(); setTimeout(resize, 120); });
+    document.addEventListener('webkitfullscreenchange', ()=>{ renderOptions(); setTimeout(resize, 120); });
     $('resetSave').addEventListener('click', ()=>{
       if (confirm('Apagar todo o progresso?')){ localStorage.removeItem(SAVE_KEY); save = loadSave(); AudioSys.sfx('click'); renderOptions(); syncMenuStats(); renderUpgradesScreen(); renderSkillScreen(); renderPetsScreen(); renderHeroesScreen(); syncCloud(); }
     });
