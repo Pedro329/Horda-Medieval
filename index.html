@@ -48,7 +48,19 @@
 
     <!-- Menu -->
     <div id="menu" class="overlay">
-      <div class="panel menu-panel">
+      <!-- Tela inicial: imagem inteira + áreas clicáveis transparentes sobre os botões desenhados -->
+      <div id="menuImage">
+        <button id="hsPlay" class="hotspot hs-wide" style="left:50%;top:56.5%" aria-label="Jogar"></button>
+        <button id="hsLogin" class="hotspot hs-half" style="left:34%;top:63.3%" aria-label="Login"></button>
+        <button id="hsUpgrades" class="hotspot hs-half" style="left:67%;top:63.3%" aria-label="Melhorias"></button>
+        <button id="hsSkills" class="hotspot hs-half" style="left:34%;top:68.7%" aria-label="Habilidades"></button>
+        <button id="hsPets" class="hotspot hs-half" style="left:67%;top:68.7%" aria-label="Mascotes"></button>
+        <button id="hsHeroes" class="hotspot hs-half" style="left:34%;top:74.2%" aria-label="Heróis e Armas"></button>
+        <button id="hsRanking" class="hotspot hs-half" style="left:67%;top:74.2%" aria-label="Ranking"></button>
+        <button id="hsOptions" class="hotspot hs-opts" style="left:50%;top:79.8%" aria-label="Opções"></button>
+      </div>
+      <!-- Painel antigo oculto (mantém IDs usados internamente) -->
+      <div class="panel menu-panel legacy-menu">
         <div class="title-wrap">
           <div class="eyebrow">FANTASIA MEDIEVAL • ROGUELIKE</div>
           <h1>Horda<br><span>Medieval</span></h1>
