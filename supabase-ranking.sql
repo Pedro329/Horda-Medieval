@@ -13,6 +13,21 @@ create table if not exists public.scores (
 
 alter table public.scores enable row level security;
 
+-- 1) limpa duplicatas antigas: mantém SÓ o melhor recorde de cada jogador
+--    (ordem do ranking: mais tempo, depois mais abates, depois mais nível)
+delete from public.scores s
+using (
+  select id, row_number() over (
+    partition by user_id
+    order by time_sec desc, kills desc, level desc, created_at asc
+  ) as rn
+  from public.scores
+) d
+where s.id = d.id and d.rn > 1;
+
+-- 2) um jogador = uma linha só (o recorde dele)
+create unique index if not exists scores_user_uidx on public.scores (user_id);
+
 -- ranking público (leitura)
 drop policy if exists "scores_read_public" on public.scores;
 create policy "scores_read_public" on public.scores
@@ -22,6 +37,11 @@ create policy "scores_read_public" on public.scores
 drop policy if exists "scores_insert_own" on public.scores;
 create policy "scores_insert_own" on public.scores
   for insert with check (auth.uid() = user_id);
+
+-- usuário logado só atualiza o próprio score (para substituir pelo novo recorde)
+drop policy if exists "scores_update_own" on public.scores;
+create policy "scores_update_own" on public.scores
+  for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
 -- índice para ranking
 create index if not exists scores_time_idx on public.scores (time_sec desc, kills desc);

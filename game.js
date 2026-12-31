@@ -277,8 +277,17 @@
     }catch(err){ console.warn('cloud pull failed', err); return {status:'error', err}; }
   }
   function syncCloud(){ pushCloudSave(false).catch(()=>{}); }
+  function isBetterScore(a, b){
+    if (!b) return true;
+    const at = Math.floor(a.time_sec||0), bt = Math.floor(b.time_sec||0);
+    if (at !== bt) return at > bt;
+    const ak = Math.floor(a.kills||0), bk = Math.floor(b.kills||0);
+    if (ak !== bk) return ak > bk;
+    return Math.floor(a.level||1) > Math.floor(b.level||1);
+  }
   async function submitScore(run){
-    // envia só se logado; nunca bloqueia o jogo
+    // envia só se logado; nunca bloqueia o jogo.
+    // Regra: CADA JOGADOR tem UM único registro no ranking = o seu MAIOR recorde.
     if(!supa) return;
     try{
       await refreshSession();
@@ -293,19 +302,43 @@
         class_id: run.classId || 'guerreiro',
         created_at: new Date().toISOString(),
       };
-      await supa.from('scores').insert(row);
+      // busca o recorde atual do jogador (o melhor, caso ainda existam duplicatas antigas)
+      const { data: mine, error: selErr } = await supa
+        .from('scores')
+        .select('time_sec,kills,level')
+        .eq('user_id', currentUser.id)
+        .order('time_sec', { ascending:false })
+        .order('kills', { ascending:false })
+        .limit(1);
+      if (selErr) throw selErr;
+      const current = (mine && mine.length) ? mine[0] : null;
+      if (!isBetterScore(row, current)) return; // não bateu o recorde: não mexe no ranking
+      // substitui o recorde antigo pelo novo (uma linha por user_id)
+      const { error: upErr } = await supa
+        .from('scores')
+        .upsert(row, { onConflict: 'user_id' });
+      if (upErr) throw upErr;
     }catch(err){ console.warn('score submit failed', err); }
   }
   async function fetchRanking(limit=30){
     if(!supa) throw new Error('Supabase indisponível');
     const { data, error } = await supa
       .from('scores')
-      .select('name,time_sec,kills,level,class_id,created_at')
+      .select('user_id,name,time_sec,kills,level,class_id,created_at')
       .order('time_sec', { ascending:false })
       .order('kills', { ascending:false })
-      .limit(limit);
+      .limit(Math.max(limit*3, limit));
     if (error) throw error;
-    return data||[];
+    // Garantia extra: no máximo 1 linha por pessoa (a melhor) mesmo se o banco ainda tiver duplicatas antigas.
+    const bestByUser = new Map();
+    for (const r of (data||[])){
+      const key = r.user_id || ('nome:' + r.name);
+      const prev = bestByUser.get(key);
+      if (!prev || isBetterScore(r, prev)) bestByUser.set(key, r);
+    }
+    return Array.from(bestByUser.values())
+      .sort((a,b)=> (b.time_sec-a.time_sec) || (b.kills-a.kills) || (b.level-a.level))
+      .slice(0, limit);
   }
 
   // ---------- Save / meta ----------
