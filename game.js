@@ -2954,15 +2954,6 @@
     // prevent context menu
     window.addEventListener('contextmenu', e=>e.preventDefault());
     const clickSfx = ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.sfx('click'); };
-    // Áreas clicáveis transparentes sobre a imagem da tela inicial
-    $('hsPlay').addEventListener('click', ()=>{ clickSfx(); renderClassSelect(); showOverlay(classScreen); });
-    $('hsLogin').addEventListener('click', ()=>{ clickSfx(); openRank(menuEl); });
-    $('hsUpgrades').addEventListener('click', ()=>{ clickSfx(); renderUpgradesScreen(); showOverlay(upgradesScreen); });
-    $('hsSkills').addEventListener('click', ()=>{ clickSfx(); renderSkillScreen(); showOverlay(skillScreen); });
-    $('hsPets').addEventListener('click', ()=>{ clickSfx(); renderPetsScreen(); showOverlay(petsScreen); });
-    $('hsHeroes').addEventListener('click', ()=>{ clickSfx(); renderHeroesScreen(); showOverlay(heroesScreen); });
-    $('hsRanking').addEventListener('click', ()=>{ clickSfx(); openRank(menuEl); });
-    $('hsOptions').addEventListener('click', ()=>{ clickSfx(); renderOptions(); showOverlay(optionsScreen); });
     $('playBtn').addEventListener('click', ()=>{ clickSfx(); renderClassSelect(); showOverlay(classScreen); });
     $('upgradesBtn').addEventListener('click', ()=>{ clickSfx(); renderUpgradesScreen(); showOverlay(upgradesScreen); });
     $('skillsBtn').addEventListener('click', ()=>{ clickSfx(); renderSkillScreen(); showOverlay(skillScreen); });
