@@ -326,7 +326,7 @@
     unlockedPets: { none:true },
     petLevels: {},
     account: { name:'' },
-    options: { music:true, sfx:true, autoFullscreen:true }
+    options: { music:true, sfx:true, fullscreen:true }
   });
   function loadSave(){
     try {
@@ -334,7 +334,9 @@
       if (!raw) return defaultSave();
       const s = Object.assign(defaultSave(), JSON.parse(raw));
       s.upgrades = Object.assign(defaultSave().upgrades, s.upgrades||{});
-      s.options = Object.assign(defaultSave().options, s.options||{});
+      const _oldOpts = s.options || {};
+      s.options = Object.assign(defaultSave().options, _oldOpts);
+      if (_oldOpts.fullscreen === undefined) s.options.fullscreen = true; // novo ajuste começa ativo por padrão
       s.level = Math.max(1, s.level|0 || 1);
       s.xp = Math.max(0, s.xp|0);
       s.skillLevels = s.skillLevels || {};
@@ -1276,41 +1278,42 @@
     const el = document.documentElement;
     return !!(el.requestFullscreen || el.webkitRequestFullscreen);
   }
-  async function toggleFullscreen(){
-    try{
-      if (isFullscreen()){
-        if (document.exitFullscreen) await document.exitFullscreen();
-        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
-      } else {
-        const el = document.documentElement;
-        if (el.requestFullscreen) await el.requestFullscreen();
-        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
-      }
-    }catch(e){ console.warn('fullscreen', e); }
-    renderOptions();
-    setTimeout(resize, 120);
+  function enterFullscreen(){
+    if (!fullscreenAvailable() || isFullscreen()) return;
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) return;
+    try {
+      const p = req.call(el);
+      if (p && p.then) p.then(()=>{ renderOptions(); setTimeout(resize, 120); }).catch(()=>{});
+      else { renderOptions(); setTimeout(resize, 120); }
+    } catch(e){ console.warn('fullscreen', e); }
+  }
+  function exitFullscreen(){
+    if (!isFullscreen()) return;
+    try {
+      const fn = document.exitFullscreen || document.webkitExitFullscreen;
+      if (!fn) return;
+      const p = fn.call(document);
+      if (p && p.then) p.then(()=>{ renderOptions(); setTimeout(resize, 120); }).catch(()=>{});
+      else { renderOptions(); setTimeout(resize, 120); }
+    } catch(e){ console.warn('fullscreen', e); }
   }
   function renderOptions(){
     $('toggleSfx').classList.toggle('on', AudioSys.sfxOn);
     $('toggleSfx').textContent = AudioSys.sfxOn ? 'ON':'OFF';
     $('toggleMusic').classList.toggle('on', AudioSys.musicOn);
     $('toggleMusic').textContent = AudioSys.musicOn ? 'ON':'OFF';
-    const afBtn = $('toggleAutoFullscreen');
-    if (afBtn){
-      const on = save.options.autoFullscreen !== false;
-      afBtn.classList.toggle('on', on);
-      afBtn.textContent = on ? 'ON':'OFF';
-    }
     const fsBtn = $('toggleFullscreen');
     const fsDesc = $('fullscreenDesc');
     if (fsBtn){
-      if (!fullscreenAvailable()){
-        fsBtn.textContent = '⛶ Indisponível';
-        fsBtn.disabled = true;
-        if (fsDesc) fsDesc.textContent = 'No iPhone/iPad: Compartilhar → Adicionar à Tela de Início';
-      } else {
-        fsBtn.textContent = isFullscreen() ? '⛶ Sair' : '⛶ Ativar';
-        if (fsDesc) fsDesc.textContent = isFullscreen() ? 'Tela cheia ativa' : 'Oculta a barra do navegador';
+      const on = save.options.fullscreen !== false;
+      fsBtn.classList.toggle('on', on);
+      fsBtn.textContent = on ? 'ON' : 'OFF';
+      if (fsDesc){
+        if (!fullscreenAvailable() && !isFullscreen()) fsDesc.textContent = 'No iPhone/iPad: Compartilhar → Adicionar à Tela de Início';
+        else if (on) fsDesc.textContent = isFullscreen() ? 'Tela cheia ativa' : 'Ativa ao tocar em Jogar';
+        else fsDesc.textContent = 'Jogando em janela';
       }
     }
   }
@@ -2386,6 +2389,7 @@
   }
 
   function startRun(){
+    if (save.options.fullscreen !== false) enterFullscreen();
     AudioSys.init(); AudioSys.resume(); AudioSys.startMusic();
     input.active=false; input.id=null; input.moveX=0; input.moveY=0;
     input.dashCd=0; input.dashTime=0;
@@ -2954,7 +2958,12 @@
     // prevent context menu
     window.addEventListener('contextmenu', e=>e.preventDefault());
     const clickSfx = ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.sfx('click'); };
-    $('playBtn').addEventListener('click', ()=>{ clickSfx(); renderClassSelect(); showOverlay(classScreen); });
+    $('playBtn').addEventListener('click', ()=>{
+      clickSfx();
+      // clique é gesto do usuário: navegador libera a tela cheia sem bloquear
+      if (save.options.fullscreen !== false) enterFullscreen();
+      renderClassSelect(); showOverlay(classScreen);
+    });
     $('upgradesBtn').addEventListener('click', ()=>{ clickSfx(); renderUpgradesScreen(); showOverlay(upgradesScreen); });
     $('skillsBtn').addEventListener('click', ()=>{ clickSfx(); renderSkillScreen(); showOverlay(skillScreen); });
     $('petsBtn').addEventListener('click', ()=>{ clickSfx(); renderPetsScreen(); showOverlay(petsScreen); });
@@ -2989,18 +2998,17 @@
     $('treeBtn').addEventListener('click', ()=>{ clickSfx(); renderTree(); showOverlay(treeScreen); });
     $('treeBack').addEventListener('click', ()=>{ clickSfx(); showOverlay(pauseScreen); });
     $('quitBtn').addEventListener('click', ()=>{ clickSfx(); quitToMenu(); });
-    $('retryBtn').addEventListener('click', ()=>{ clickSfx(); renderClassSelect(); showOverlay(classScreen); });
+    $('retryBtn').addEventListener('click', ()=>{ clickSfx(); if (save.options.fullscreen !== false) enterFullscreen(); renderClassSelect(); showOverlay(classScreen); });
     $('goMenuBtn').addEventListener('click', ()=>{ clickSfx(); quitToMenu(); });
     $('endlessBtn').addEventListener('click', ()=>{ clickSfx(); startEndless(); });
 
     $('toggleSfx').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.setSfx(!AudioSys.sfxOn); renderOptions(); AudioSys.sfx('click'); });
     $('toggleMusic').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); AudioSys.setMusic(!AudioSys.musicOn); renderOptions(); AudioSys.sfx('click'); });
-    $('toggleFullscreen').addEventListener('click', ()=>{ clickSfx(); toggleFullscreen(); });
-    $('toggleAutoFullscreen').addEventListener('click', ()=>{
+    $('toggleFullscreen').addEventListener('click', ()=>{
       clickSfx();
-      save.options.autoFullscreen = save.options.autoFullscreen === false;
+      save.options.fullscreen = save.options.fullscreen === false;
       persist(); syncCloud(); renderOptions();
-      if (save.options.autoFullscreen !== isFullscreen()) toggleFullscreen();
+      if (save.options.fullscreen) enterFullscreen(); else exitFullscreen();
     });
     document.addEventListener('fullscreenchange', ()=>{ renderOptions(); setTimeout(resize, 120); });
     document.addEventListener('webkitfullscreenchange', ()=>{ renderOptions(); setTimeout(resize, 120); });
@@ -3008,19 +3016,9 @@
       if (confirm('Apagar todo o progresso?')){ localStorage.removeItem(SAVE_KEY); save = loadSave(); AudioSys.sfx('click'); renderOptions(); syncMenuStats(); renderUpgradesScreen(); renderSkillScreen(); renderPetsScreen(); renderHeroesScreen(); syncCloud(); }
     });
 
-    // Tela cheia automática no primeiro toque (navegadores exigem gesto do usuário)
-    let autoFsTried = false;
-    const triggerAutoFs = ()=>{
-      if (autoFsTried) return;
-      autoFsTried = true;
-      if (save.options.autoFullscreen === false || !fullscreenAvailable() || isFullscreen()) return;
-      const el = document.documentElement;
-      const req = el.requestFullscreen || el.webkitRequestFullscreen;
-      if (req) Promise.resolve(req.call(el)).catch(()=>{});
-    };
-    // unlock audio + tela cheia no primeiro toque
+    // unlock audio no primeiro toque
     const unlock = ()=>{
-      AudioSys.init(); AudioSys.resume(); triggerAutoFs();
+      AudioSys.init(); AudioSys.resume();
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('touchstart', unlock);
       window.removeEventListener('click', unlock);
